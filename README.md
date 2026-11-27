@@ -1,17 +1,22 @@
-# RegionGuard — Geo-Isolated Compliance Audit Agent
+# RegionGuard
 
-> **Source-code compliance auditing for India's DPDP Act, GDPR, SOC2, and HIPAA — judged by a locally hosted model, not a rules engine.**
+**Geo-Isolated Source-Code Compliance Audit Agent**
 
-[![CI](https://github.com/2005Mohammadali/compliance-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/2005Mohammadali/compliance-agent/actions)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+> Audit repositories against **India's DPDP Act (2023)**, **GDPR**, **SOC2**, and **HIPAA** — powered by a locally hosted LLM, deterministic scoring, and crash-safe Temporal workflows.
+
+[![CI](https://github.com/LevelVoid/compliance-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/LevelVoid/compliance-agent/actions)
+
+![RegionGuard Audit Results](docs/screenshots/audit-results.png)
 
 ---
 
-## What it does
+## Overview
 
-RegionGuard scans a GitHub repository for privacy, security, and data-governance violations and maps each one to a specific statutory obligation — the regulation, the clause, and the fine range. It answers the question a developer actually asks: **"Is this going to cost me a fine?"** with a patched line, not just a warning.
+**RegionGuard** scans source-code repositories for privacy, security, and data-governance defects and maps every verified finding to the exact statutory obligation — the framework, clause, penalty exposure, and concrete remediation.
 
-```
+Instead of flooding developers with generic linter warnings or sending proprietary code to external SaaS APIs, RegionGuard runs adjudication against a **regionally hosted, OpenAI-compatible LLM** and verifies every finding through a mechanical hallucination guard before computing a deterministic compliance score.
+
+```text
 Score: 0/100   Verdict: CRITICAL EXPOSURE
 6 defects · 12 obligations
 
@@ -24,319 +29,188 @@ Score: 0/100   Verdict: CRITICAL EXPOSURE
 
 ---
 
-## Demo
+## Screenshots
 
-```bash
-# Run against bundled fixtures (no LLM needed)
-MOCK_LLM=1 python audit.py run --path fixtures/bad --frameworks DPDP,SOC2
-# → 0/100  CRITICAL EXPOSURE  (6 defects · 12 obligations)
+### 1. Configure Frameworks & Launch an Audit
+Select target regulatory frameworks (`DPDP`, `SOC2`, `GDPR`, `HIPAA`), paste a GitHub repository URL, and inspect the active regional compliance policy.
 
-MOCK_LLM=1 python audit.py run --path fixtures/fixed --frameworks DPDP,SOC2
-# → 100/100  COMPLIANT
+![RegionGuard Dashboard](docs/screenshots/dashboard.png)
 
-# Or use the web UI
-uvicorn api:app --reload --port 8000   # backend
-npm run dev                             # frontend at http://localhost:3000
-```
+### 2. Real-Time File-by-File Scanning
+Track live repository cloning and per-file progress as RegionGuard chunks, detects, adjudicates, and validates findings.
+
+![RegionGuard Live Scanning](docs/screenshots/scanning.png)
+
+### 3. Compliance Score & Actionable Findings
+Review the deterministic `0–100` score ring, verdict badge, model metadata, and expandable defect cards with verbatim evidence and statutory mapping.
+
+![RegionGuard Audit Results](docs/screenshots/audit-results.png)
+
+---
+
+## Key Capabilities
+
+- **Multi-Framework Statutory Catalog (`controls.yaml`)**: Ships with 10 controls across 4 frameworks — **DPDP** (`S.6`, `S.8(5)`), **GDPR** (`Art. 6`, `Art. 32`), **SOC2** (`CC6.1`, `CC6.6`), and **HIPAA** (`164.312(a)(2)(iv)`). Adding a new framework is a YAML edit.
+- **Two-Stage Detection Pipeline**: Fast regex-based candidate detection (`detect.py`) followed by targeted LLM adjudication (`adjudicate.py`). Token spend scales with **suspects found**, not repository size — clean files cost zero tokens.
+- **4-Check Hallucination Guard (`validate.py`)**: Every LLM finding must pass four mechanical gates before entering the report:
+  1. `confidence >= 0.5`
+  2. Quoted evidence appears **verbatim** in the inspected source code
+  3. Reported line number falls within the adjudicated chunk
+  4. Content-hashed finding ID is deduplicated
+- **Deterministic, Audit-Ready Scoring (`score.py`)**: Model-free scoring (`HIGH: -25`, `MEDIUM: -12`, `LOW: -5`, floored at `0`) so the same commit always produces the same verdict (`90–100 COMPLIANT`, `70–89 AT RISK`, `40–69 NOT COMPLIANT`, `0–39 CRITICAL EXPOSURE`).
+- **Crash-Safe Durable Execution (`workflows/`)**: Optional Temporal workflow layer with heartbeats, content-keyed write-once artifacts, and `continue_as_new` cursoring for large repositories.
+- **Pluggable Alerting (`notify/`)**: Deduplicated notifications via local JSONL outbox (default), Slack webhooks, or NudgeBee CloudOps gateway.
 
 ---
 
 ## Architecture
 
-RegionGuard is built as a strict layered system. Each layer is additive — Temporal can be removed without touching the analysis engine; the LLM can be replaced without touching the workflow.
+RegionGuard is structured as a strict layered system. The pure analysis core (`pipeline/`) has zero dependencies on Temporal or notification transports.
 
-```
+```text
 ┌───────────────────────────────────────────────────────────────────────┐
-│  Web UI  (Next.js 16 · RegionGuard dashboard)                         │
-│  POST /api/audit  ·  GET /api/audit/{id}  (poll with progress bar)    │
+│  Web UI  (Next.js 16 · client/)                                       │
+│  Framework picker · Live progress bar · Score ring · Defect cards     │
 └───────────────────────────┬───────────────────────────────────────────┘
-                            │ HTTP / REST
+                            │ REST API
 ┌───────────────────────────▼───────────────────────────────────────────┐
-│  FastAPI HTTP Server  (api.py)                                        │
-│  BackgroundTasks · CORS · Pydantic v2 validation                      │
+│  FastAPI Server  (api.py)                                             │
+│  POST /api/audit · GET /api/audit/{id} · GET /api/audits · /health    │
 └──────┬──────────────────────────────────────────────────────┬─────────┘
-       │ direct (dev)                                          │ durable (prod)
+       │ direct (dev / CLI)                                   │ durable (prod)
 ┌──────▼──────────┐                               ┌───────────▼──────────────┐
 │  audit.py (CLI) │                               │  Temporal Workflow       │
 │  audit_repo()   │                               │  ComplianceAuditWorkflow │
 └──────┬──────────┘                               └───────────┬──────────────┘
-       │                                                       │
-┌──────▼───────────────────────────────────────────────────────▼──────────────┐
-│                         pipeline/  (pure functions)                          │
-│                                                                               │
-│  snapshot.py   →  chunk.py   →  detect.py   →  adjudicate.py  →  validate.py │
-│  (clone/discover)  (split)     (regex)         (LLM call)       (gate)       │
-│                                                                               │
-│                         score.py  (deterministic scoring)                    │
-└──────────────────────────────────┬───────────────────────────────────────────┘
+       │                                                      │
+┌──────▼──────────────────────────────────────────────────────▼───────────────┐
+│                         pipeline/  (pure functions)                         │
+│                                                                             │
+│  snapshot.py  →  chunk.py  →  detect.py  →  adjudicate.py  →  validate.py  │
+│  (clone/scan)    (split)      (regex)       (LLM call)        (4-check gate)│
+│                                                                             │
+│                        score.py  (deterministic report)                     │
+└──────────────────────────────────┬──────────────────────────────────────────┘
                                    │
             ┌──────────────────────┼─────────────────────────┐
-            ▼                      ▼                          ▼
-    notify/outbox.py       notify/slack.py          notify/nudgebee.py
-    (JSONL · default)      (Webhook)                (CloudOps gateway)
+            ▼                      ▼                         ▼
+    notify/outbox.py       notify/slack.py         notify/nudgebee.py
+    (JSONL · default)      (Webhook)               (CloudOps gateway)
 ```
-
-### Two-stage detection
-
-| Stage | Job | Mechanism | Cost |
-|---|---|---|---|
-| **Detect** | Recall | Regex over parsed functions | Zero tokens |
-| **Adjudicate** | Precision | One LLM call per suspect | Bounded by suspects, not file count |
-
-Token spend is proportional to **suspects found**, not repository size. A file with no regex hits costs zero tokens. A 400k-file repo with 50 suspects costs roughly the same as a 1k-file repo with 50 suspects.
-
-### Validation gate (hallucination guard)
-
-Every finding must pass four mechanical checks before it enters the report:
-
-1. `confidence ≥ 0.5`
-2. The quoted evidence exists **verbatim** in the source the model was shown
-3. The reported line is inside the adjudicated chunk
-4. The finding ID (content hash) has not already been accepted
-
-Rejections are shown in the report rather than silently dropped — a visible rejection is proof the gate exists.
-
-### Scoring
-
-```
-WEIGHTS = { high: 25, medium: 12, low: 5 }   score = max(0, 100 − Σ weights)
-```
-
-| Score | Verdict |
-|---|---|
-| 90–100 | ✅ COMPLIANT |
-| 70–89 | 🟡 AT RISK |
-| 40–69 | 🟠 NOT COMPLIANT |
-| 0–39 | 🔴 CRITICAL EXPOSURE |
-
-Scoring is **model-free and deterministic** — the same commit always produces the same score across runs, making it usable in an audit trail.
-
----
-
-## Components
-
-### `pipeline/` — Pure analysis engine
-
-| File | Responsibility |
-|---|---|
-| `snapshot.py` | Shallow-clone repos, discover source files |
-| `chunk.py` | Split large files into function-level chunks |
-| `detect.py` | Regex-based suspect detection (5 detectors) |
-| `adjudicate.py` | LLM call per suspect, structured JSON output |
-| `validate.py` | 4-check validation gate, deduplication |
-| `score.py` | Deterministic scoring, markdown/JSON/terminal render |
-| `catalog.py` | Load `controls.yaml` into memory |
-| `engine.py` | Orchestrate per-file audit, compose `AuditReport` |
-
-**Import rule:** `pipeline/` never imports `workflows/` or `notify/`. The analysis core runs with Temporal uninstalled.
-
-### `workflows/` — Durable execution via Temporal
-
-Temporal makes hours-long audits crash-safe. If a worker dies at file 300,000, it resumes at file 300,001 — not from scratch.
-
-**Three rules that make durability real:**
-1. Workflow state carries file *references*, never file contents
-2. Each activity writes one **content-keyed, write-once** artifact — retries are free
-3. `continue_as_new` carries a cursor to stay under Temporal's 51,200-event history ceiling
-
-```
-ComplianceAuditWorkflow
- ├─ discover_files()         → list of {path, lang, size}
- ├─ evaluate_file() × N      → artifact per file (cached on retry)
- │    ├─ heartbeat every 2s
- │    └─ detect → adjudicate → validate → write JSON
- ├─ finalise()               → collapse artifacts, score, render report
- └─ notify()                 → send to outbox / Slack / NudgeBee
-```
-
-**Verified:** `kill -9` the worker at file 3 → restart → 6 artifacts total, files 1–2 never recomputed.
-
-### `api.py` — FastAPI HTTP bridge
-
-REST API wrapping `audit_repo()` for the web frontend:
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/api/audit` | Submit GitHub repo → `audit_id` (immediate) |
-| `GET` | `/api/audit/{id}` | Poll status + per-file progress |
-| `GET` | `/api/audits` | List session audits |
-| `DELETE` | `/api/audit/{id}` | Remove an audit |
-| `GET` | `/api/health` | Liveness + LLM config check |
-
-### `notify/` — Alerting adapters
-
-Three adapters behind one `Notifier` protocol — switching transport is an env-var change:
-
-| `NUDGEBEE_MODE` | Transport |
-|---|---|
-| `outbox` (default) | Appends to `out/notifications.jsonl` — cannot fail |
-| `slack` | Posts top 5 defects to `SLACK_WEBHOOK_URL` |
-| `webhook` | Posts full payload to `NUDGEBEE_WEBHOOK_URL` |
-
-Each event carries a **deterministic `event_id`** (`sha256(defect_id:repo)`) so retries cannot open duplicate tickets. One event per defect, not per obligation — a line breaching both GDPR and DPDP sends one alert, not two.
-
-### Web UI — Next.js 16 (RegionGuard)
-
-- Framework chip picker (DPDP / SOC2 / GDPR / HIPAA)
-- Real-time progress bar (clone → per-file audit)
-- Score ring animated SVG, colour-coded to verdict
-- Expandable defect cards: evidence snippet, suggested fix, per-obligation table
-- Country → framework auto-suggestion
-
-### `controls.yaml` — The compliance catalog
-
-10 controls across 4 frameworks. Adding a framework is a YAML edit. Adding a detector type is one function in `pipeline/detect.py`.
-
-| Framework | Controls | Max exposure |
-|---|---|---|
-| **DPDP** (India 2023) | S.6, S.8(5) | INR 250 crore |
-| **GDPR** | Art. 6, Art. 32 | EUR 20M or 4% global revenue |
-| **SOC2** | CC6.1, CC6.6 | Contractual / audit failure |
-| **HIPAA** | 164.312(a)(2)(iv) | Tiered OCR civil penalties |
-
----
-
-## Supermemory Integration (planned)
-
-Supermemory provides **persistent semantic memory** across audit runs — a vector store of past findings indexed by `(repo, control, evidence_hash)`.
-
-Planned capabilities:
-- **Cross-run deduplication**: surface when the same defect was found and fixed in a prior audit, closing the loop on remediation
-- **Trend analysis**: track compliance score over time per repo and per framework
-- **Knowledge distillation**: when a repo has been audited multiple times, surface patterns ("this codebase consistently fails CC6.6 — likely architectural")
-- **RAG over past reports**: let developers ask "has this class of issue appeared before in our codebase?" without re-running the full pipeline
-
-Integration point: `finalise()` activity in `workflows/audit_workflow.py` — after scoring, index defects into Supermemory keyed by `defect_id`. A new audit queries for overlap before calling the LLM, returning cached rationale for identical evidence.
-
----
-
-## Geo-isolation (target architecture)
-
-```
-Request → geo-DNS → regional cell → local model endpoint → attestation
-
-Cell contains:
-  ├─ Temporal namespace
-  ├─ PostgreSQL (workflow history)
-  ├─ Object store (audit artifacts)
-  ├─ Vector store (Supermemory node)
-  ├─ Model endpoint (vLLM / JarvisLabs)
-  └─ Notifier → NudgeBee / Slack
-```
-
-No component is shared across cells. An India-region audit never sends data outside India. The attestation (Ed25519-signed JSON committed to `.compliance/`) is checkable by a third party without repo access.
 
 ---
 
 ## Quickstart
 
+### 1. Install Dependencies
+
 ```bash
-# 1. Python dependencies
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# Python backend
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 
-# 2. Configure LLM (gitignored — never paste keys into a shared terminal)
-cp .env.example .env && $EDITOR .env
-
-# 3. Verify the model endpoint
-python audit.py probe
-
-# 4a. CLI run
-python audit.py run --clone OWASP/NodeGoat --frameworks DPDP,SOC2 --max-files 8
-
-# 4b. Web UI (starts backend :8000 + frontend :3000 in sync)
-./start.sh                               # or: make dev  /  npm run dev
-                                         # UI: http://localhost:3000
-                                         # API: http://localhost:8000
-
-# 4c. Durable run (requires Temporal)
-./bin/temporal server start-dev          # terminal 1
-python -m workflows.worker               # terminal 2
-python -m workflows.start --path fixtures/bad --frameworks DPDP,SOC2
+# Next.js frontend
+npm --prefix client install
 ```
 
-### Environment variables
+### 2. Configure Environment
+
+```bash
+cp .env.example .env
+# Edit .env with your OpenAI-compatible LLM endpoint and key
+```
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `LLM_BASE_URL` | Yes | — | OpenAI-compatible endpoint ending in `/v1` |
-| `LLM_API_KEY` | If auth required | — | JarvisLabs Token Factory key |
-| `LLM_MODEL` | Yes | — | Model ID matching the endpoint catalogue |
-| `MOCK_LLM` | No | `0` | `1` = deterministic mock, no network |
-| `NUDGEBEE_MODE` | No | `outbox` | `outbox` \| `slack` \| `webhook` |
-| `SLACK_WEBHOOK_URL` | If slack mode | — | Slack incoming webhook |
-| `NUDGEBEE_WEBHOOK_URL` | If webhook mode | — | NudgeBee POST endpoint |
-| `MAX_FILES` | No | `12` | Hard cap on files audited per run |
-| `CORS_ORIGIN` | No | `http://localhost:3000` | Allowed origin for the API server |
+| `LLM_BASE_URL` | Yes | — | OpenAI-compatible base URL ending in `/v1` |
+| `LLM_API_KEY` | If auth required | — | API key for the model endpoint |
+| `LLM_MODEL` | Yes | — | Model ID exposed by the endpoint |
+| `MOCK_LLM` | No | `0` | Set `1` for deterministic offline mock mode |
+| `NUDGEBEE_MODE` | No | `outbox` | Alert transport: `outbox` \| `slack` \| `webhook` |
+| `SLACK_WEBHOOK_URL` | If `slack` | — | Slack incoming webhook URL |
+| `NUDGEBEE_WEBHOOK_URL` | If `webhook` | — | NudgeBee POST endpoint |
+| `MAX_FILES` | No | `12` | Maximum files audited per run |
+| `CORS_ORIGIN` | No | `http://localhost:3000` | Allowed frontend origin for FastAPI |
 
----
+### 3. Run the Application
 
-## GitHub integration roadmap
-
-| Stage | What ships | Status |
-|---|---|---|
-| **1 — Action + SARIF** | Findings in Security → Code Scanning on any repo | Spec complete |
-| **2 — GitHub App** | Check Runs, PR annotations, sticky comment, fix PRs | Spec complete |
-| **3 — Attestation** | Ed25519-signed audit JSON committed to `.compliance/` | Spec complete |
-| **4 — Marketplace** | Verified publisher, pricing plans, one-click install | Planned |
-
----
-
-## Repository layout
-
+**Web UI + API (synchronized dev runner):**
+```bash
+./start.sh        # or: npm run dev / make dev
+# Dashboard: http://localhost:3000
+# API:       http://localhost:8000
 ```
-audit.py              CLI entrypoint (no Temporal required)
-api.py                FastAPI HTTP server (REST bridge for the web UI)
-settings.py           Env-only config, bottom of the dependency graph
-controls.yaml         Compliance catalog (4 frameworks, 10 controls)
-pipeline/             Pure analysis functions
-  snapshot.py         Clone + file discovery
-  chunk.py            Function-level chunking
-  detect.py           Regex suspect detection (5 detectors)
-  adjudicate.py       LLM call per suspect
-  validate.py         4-check validation gate
-  score.py            Deterministic scoring + report rendering
-  engine.py           audit_repo() — orchestrates per-file pipeline
-workflows/            Temporal wrappers (additive layer)
-  audit_workflow.py   ComplianceAuditWorkflow + activities
-  worker.py           Temporal worker entrypoint
-  start.py            CLI to submit a durable workflow run
-notify/               Alerting adapters (outbox / Slack / NudgeBee)
-client/               Next.js 16 web dashboard (RegionGuard UI)
-fixtures/bad|fixed/   6-defect demo tree and its remediation
-tests/smoke.py        9 tests, no GPU, no network
-docs/specs/           Architecture, durability, notify, and GitHub specs
-bin/temporal          Bundled Temporal dev server binary
+
+**CLI (offline demo using bundled fixtures — no LLM required):**
+```bash
+MOCK_LLM=1 python audit.py run --path fixtures/bad --frameworks DPDP,SOC2
+# → 0/100  CRITICAL EXPOSURE  (6 defects · 12 obligations)
+
+MOCK_LLM=1 python audit.py run --path fixtures/fixed --frameworks DPDP,SOC2
+# → 100/100  COMPLIANT
+```
+
+**CLI (live repository audit):**
+```bash
+python audit.py probe
+python audit.py run --clone OWASP/NodeGoat --frameworks DPDP,SOC2 --max-files 8
+```
+
+**Durable Temporal Workflow:**
+```bash
+./bin/temporal server start-dev                                     # terminal 1
+python -m workflows.worker                                          # terminal 2
+python -m workflows.start --path fixtures/bad --frameworks DPDP,SOC2
+```
+
+**Run Smoke Tests (no GPU, no network):**
+```bash
+python -m unittest tests/smoke.py
 ```
 
 ---
 
-## Troubleshooting
+## Project Structure
 
-| Symptom | Fix |
-|---|---|
-| `probe failed: HTTP 401` | Set `LLM_API_KEY` (JarvisLabs always requires one) |
-| `probe failed: HTTP 404` | URL must end in `/v1`; model ID must match catalogue exactly |
-| `TypeError: Load failed` in browser | Backend not running — `uvicorn api:app --port 8000` |
-| Audit stuck on `running` | Check uvicorn terminal for traceback; set `MOCK_LLM=1` to bypass LLM |
-| `0 suspects` on a real repo | Add `--include src,api,app` and raise `--max-files` |
-| Score says `Mode: mock` | `MOCK_LLM=1` is set or LLM config is incomplete |
-| `RestrictedWorkflowAccessError` | A `pipeline.*` import is at module scope in a workflow file — move it inside the activity body |
+```text
+├── api.py                  FastAPI HTTP bridge for the web dashboard
+├── audit.py                Standalone CLI entrypoint
+├── settings.py             Environment configuration
+├── controls.yaml           Compliance catalog (4 frameworks, 10 controls)
+├── start.sh                Synchronized backend (:8000) + frontend (:3000) runner
+├── pipeline/               Pure analysis engine
+│   ├── snapshot.py         Shallow git clone & source discovery
+│   ├── chunk.py            Function-level file chunking
+│   ├── detect.py           Regex suspect detectors (5 detectors)
+│   ├── adjudicate.py       Structured LLM adjudication
+│   ├── validate.py         4-check validation gate & deduplication
+│   ├── score.py            Deterministic scoring & report rendering
+│   ├── catalog.py          In-memory loader for controls.yaml
+│   └── engine.py           Per-file audit orchestrator
+├── workflows/              Temporal durable execution layer
+│   ├── audit_workflow.py   ComplianceAuditWorkflow & activities
+│   ├── worker.py           Temporal worker entrypoint
+│   └── start.py            Durable workflow CLI runner
+├── notify/                 Alerting adapters (outbox, Slack, NudgeBee)
+├── client/                 Next.js 16 web dashboard (RegionGuard UI)
+├── fixtures/               Bundled bad/ and fixed/ demo repositories
+├── tests/smoke.py          Offline smoke test suite
+└── docs/                   Architecture specs & UI screenshots
+```
 
 ---
 
-## Status
+## Roadmap
 
-| ✅ Shipped | 🔲 Planned |
+| Status | Milestone |
 |---|---|
-| 5 detectors, 10 controls, 4 frameworks | Supermemory cross-run indexing |
-| Two-stage detect → adjudicate pipeline | JS/TS tree-sitter chunker |
-| 4-check validation gate (hallucination guard) | GitHub App + SARIF upload |
-| Temporal durable workflow, verified under `kill -9` | Auto-fix PRs |
-| `continue_as_new` cursor for unlimited repo size | Geo-cell deployment |
-| FastAPI REST server + Next.js 16 web UI | Marketplace listing |
-| Slack + NudgeBee + outbox alerting | Supermemory trend dashboard |
-| 9-test smoke suite (no GPU, no network) | |
+| ✅ Shipped | Two-stage detect → adjudicate pipeline, 4-check validation gate, 10 controls across DPDP/GDPR/SOC2/HIPAA |
+| ✅ Shipped | Deterministic scoring, FastAPI backend, Next.js 16 RegionGuard dashboard |
+| ✅ Shipped | Temporal durable workflow (`continue_as_new`, crash recovery) & Slack/NudgeBee/outbox notifiers |
+| 🔲 Planned | **Supermemory** cross-run deduplication, compliance score trends, and RAG over historical audits |
+| 🔲 Planned | **GitHub App & SARIF** code scanning integration, PR annotations, and Ed25519-signed attestations |
+| 🔲 Planned | **Geo-Cell Deployment** with regional Temporal, object store, and local vLLM inference per jurisdiction |
 
 ---
 
-*Indicative only. Not legal advice.*
+*Indicative compliance guidance for engineering review only. Not legal advice.*

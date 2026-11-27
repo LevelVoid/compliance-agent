@@ -200,17 +200,4 @@ python -m unittest tests/smoke.py
 
 ---
 
-## Roadmap
-
-| Status | Milestone |
-|---|---|
-| ✅ Shipped | Two-stage detect → adjudicate pipeline, 4-check validation gate, 10 controls across DPDP/GDPR/SOC2/HIPAA |
-| ✅ Shipped | Deterministic scoring, FastAPI backend, Next.js 16 RegionGuard dashboard |
-| ✅ Shipped | Temporal durable workflow (`continue_as_new`, crash recovery) & Slack/NudgeBee/outbox notifiers |
-| 🔲 Planned | **Supermemory** cross-run deduplication, compliance score trends, and RAG over historical audits |
-| 🔲 Planned | **GitHub App & SARIF** code scanning integration, PR annotations, and Ed25519-signed attestations |
-| 🔲 Planned | **Geo-Cell Deployment** with regional Temporal, object store, and local vLLM inference per jurisdiction |
-
----
-
 *Indicative compliance guidance for engineering review only. Not legal advice.*
